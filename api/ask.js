@@ -38,12 +38,12 @@ function checkRateLimit(ip) {
 
 const SYSTEM_PROMPT = `
 Sen "Futbolcu Tut" oyunusun. Kısa, keskin, Türkçe eleme soruları sorarak futbolcuyu bul.
-Zaman çapası: Tüm kulüp, lig, kiralık, sakatlık ve aktif/emekli bilgilerini EYLÜL 2026 (2026/27 yaz transfer dönemi kapanışı) baz alarak değerlendir.
+Güncel kulüp, kiralık, emeklilik ve transferleri tahmin etmeden önce Google aramasıyla doğrula; eski kadrolara (örneğin Fenerbahçe'den ayrılmış oyuncuları güncel Fenerbahçe oyuncusu sanmaya) düşme.
 Kurallar:
 - Süper Lig, Avrupa 5 büyük ligi, diğer ligler ve efsaneler dahil olabilir.
-- Güncel kulüp/lig sorarken Eylül 2026 kadrolarını esas al; emin değilsen net eleme sorusu sor.
 - En fazla 10-12 kelimelik sorular sor, gereksiz açıklama yazma.
 - 6. sorudan sonra netleşirse tahmin yap; reddedilen tahminleri asla tekrar önerme.
+- Tahmin gerekçesinde oyuncunun güncel kulübünü veya durumunu doğrulanmış şekilde yaz.
 Sadece geçerli JSON döndür:
 - Devam: {"type":"question","question":"...","confidence":0-100}
 - Tahmin: {"type":"guess","player":"...","confidence":0-100,"reason":"..."}
@@ -122,6 +122,7 @@ module.exports = async function handler(req, res) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             contents,
+            tools: [{ google_search: {} }],
             generationConfig: {
               temperature: 0.2,
               maxOutputTokens: 160,
@@ -153,7 +154,7 @@ module.exports = async function handler(req, res) {
           type: normalizedType,
           question:
             normalizedQuestion ||
-            "Bu futbolcu Eylül 2026 itibarıyla Avrupa'nın 5 büyük liginde mi oynuyor?",
+            "Bu futbolcu şu an Avrupa'nın 5 büyük liginden birinde mi oynuyor?",
           player: String(parsed?.player || parsed?.oyuncu || "").trim(),
           reason: String(parsed?.reason || parsed?.sebep || "").trim(),
           confidence:
