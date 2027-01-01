@@ -63,21 +63,21 @@
       <div id="questionText" class="min-h-[110px] rounded-xl border border-slate-800 bg-slate-900/90 p-5 text-base font-medium text-white flex items-center"></div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <button type="button" onclick="answerQuestion('Evet')" class="py-3 px-4 rounded-xl font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer">
+        <button type="button" data-answer-btn onclick="answerQuestion('Evet')" class="py-3 px-4 rounded-xl font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer">
           ✅ Evet
         </button>
-        <button type="button" onclick="answerQuestion('Hayır')" class="py-3 px-4 rounded-xl font-semibold bg-rose-600 hover:bg-rose-500 text-white transition cursor-pointer">
+        <button type="button" data-answer-btn onclick="answerQuestion('Hayır')" class="py-3 px-4 rounded-xl font-semibold bg-rose-600 hover:bg-rose-500 text-white transition cursor-pointer">
           ❌ Hayır
         </button>
-        <button type="button" onclick="answerQuestion('Muhtemelen Evet')" class="py-3 px-4 rounded-xl font-semibold bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 transition cursor-pointer">
+        <button type="button" data-answer-btn onclick="answerQuestion('Muhtemelen Evet')" class="py-3 px-4 rounded-xl font-semibold bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 transition cursor-pointer">
           👍 Muhtemelen Evet
         </button>
-        <button type="button" onclick="answerQuestion('Muhtemelen Hayır')" class="py-3 px-4 rounded-xl font-semibold bg-slate-800 hover:bg-slate-700 text-rose-300 border border-slate-700 transition cursor-pointer">
+        <button type="button" data-answer-btn onclick="answerQuestion('Muhtemelen Hayır')" class="py-3 px-4 rounded-xl font-semibold bg-slate-800 hover:bg-slate-700 text-rose-300 border border-slate-700 transition cursor-pointer">
           👎 Muhtemelen Hayır
         </button>
       </div>
 
-      <button type="button" onclick="answerQuestion('Bilmiyorum / Emin Değilim')" class="w-full py-3 px-4 rounded-xl font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 transition cursor-pointer">
+      <button type="button" data-answer-btn onclick="answerQuestion('Bilmiyorum / Emin Değilim')" class="w-full py-3 px-4 rounded-xl font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 transition cursor-pointer">
         🤷 Bilmiyorum / Emin Değilim
       </button>
     </section>
@@ -112,8 +112,18 @@
     let currentQuestion = '';
     let currentGuess = null;
     let rateTimer = null;
+    let activeController = null;
+    let isSubmitting = false;
 
     const el = (id) => document.getElementById(id);
+
+    function setButtonsDisabled(disabled) {
+      document.querySelectorAll('[data-answer-btn]').forEach((btn) => {
+        btn.disabled = disabled;
+        btn.classList.toggle('opacity-50', disabled);
+        btn.classList.toggle('pointer-events-none', disabled);
+      });
+    }
 
     function clearRateTimer() {
       if (rateTimer) {
@@ -157,7 +167,7 @@
     }
 
     function updateCounter() {
-      const qCount = history.filter((h) => h.role === 'assistant').length + 1;
+      const qCount = Math.max(1, history.filter((h) => h.role === 'assistant').length);
       el('questionCounter').textContent = `Soru ${qCount}`;
     }
 
@@ -175,20 +185,26 @@
     async function askNextQuestion() {
       hideError();
       setLoading(true);
+      setButtonsDisabled(true);
+      isSubmitting = true;
+
+      if (activeController) activeController.abort();
+      activeController = new AbortController();
 
       try {
         const res = await fetch('/api/ask', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: activeController.signal,
           body: JSON.stringify({
-            history,
+            history: history.slice(-12),
             rejectedGuesses
           })
         });
 
         if (res.status === 429) {
           const errData = await res.json().catch(() => ({}));
-          const retry = Number(errData.retryAfterSeconds) || Number(res.headers.get('Retry-After')) || 15;
+          const retry = Number(errData.retryAfterSeconds) || Number(res.headers.get('Retry-After')) || 10;
           startCooldown(errData.error || 'İstek sınırına ulaşıldı.', retry);
           setLoading(false);
           return;
@@ -211,7 +227,7 @@
             question: data.question || '',
             guess_name: data.player || '',
             reason: data.reason || '',
-            confidence: data.confidence ?? 10,
+            confidence: data.confidence ?? 15,
             stage: data.stage || (data.type === 'guess' ? 'Tahmin' : 'Analiz')
           };
         } else {
@@ -247,31 +263,38 @@
 
         renderState();
       } catch (err) {
+        if (err?.name === 'AbortError') return;
         setLoading(false);
         showError(`Hata: ${err?.message || 'Beklenmeyen hata oluştu.'}`);
+      } finally {
+        isSubmitting = false;
+        setButtonsDisabled(false);
       }
     }
 
     async function startGame() {
+      if (activeController) activeController.abort();
       clearRateTimer();
+      hideError();
       history = [];
       rejectedGuesses = [];
-      currentQuestion = '';
       currentGuess = null;
+      currentQuestion = 'Tuttuğun futbolcu şu anda aktif olarak profesyonel futbol oynuyor mu?';
+      history.push({ role: 'assistant', content: currentQuestion });
       el('stageBadge').textContent = 'Analiz';
-      el('confidenceText').textContent = 'Kesinlik: %0';
-      el('confidenceBar').style.width = '5%';
-      await askNextQuestion();
+      el('confidenceText').textContent = 'Kesinlik: %10';
+      el('confidenceBar').style.width = '10%';
+      renderState();
     }
 
     async function answerQuestion(answer) {
-      if (!currentQuestion) return;
+      if (!currentQuestion || isSubmitting) return;
       history.push({ role: 'user', content: answer });
       await askNextQuestion();
     }
 
     async function confirmGuess(isCorrect) {
-      if (!currentGuess) return;
+      if (!currentGuess || isSubmitting) return;
       if (isCorrect) {
         el('stageBadge').textContent = 'Bulundu!';
         el('confidenceText').textContent = 'Kesinlik: %100';
@@ -290,6 +313,7 @@
     }
 
     async function undoLastStep() {
+      if (isSubmitting) return;
       if (currentGuess) {
         currentGuess = null;
         renderState();
