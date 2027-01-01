@@ -2,8 +2,15 @@ const rateLimitMap = new Map();
 
 const WINDOW_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const MAX_PER_MINUTE = 20;
-const MAX_PER_DAY = 150;
+const MAX_PER_MINUTE = 30;
+const MAX_PER_DAY = 300;
+const REQUEST_TIMEOUT_MS = 7500;
+
+const CANDIDATE_MODELS = [
+  { version: "v1beta", name: "gemini-flash-lite-latest" },
+  { version: "v1beta", name: "gemini-flash-latest" },
+  { version: "v1", name: "gemini-flash-latest" }
+];
 
 function getClientIp(req) {
   const forwarded = req.headers["x-forwarded-for"];
@@ -31,49 +38,21 @@ function checkRateLimit(ip) {
 }
 
 const SYSTEM_PROMPT = `
-Sen dünya genelindeki futbolcuları adım adım eleyerek bulan bir "Futbolcu Tut" yapay zekasısın.
-Kurallar:
-1. Halüsinasyon üretme; emin olmadığın oyuncu için erken tahmin yapma.
-2. Her turda geçerli JSON döndür:
-   - Oyun devam ediyorsa: {"type":"question","question":"...","confidence":0-100}
-   - Tahmin kesinse: {"type":"guess","player":"...","confidence":0-100,"reason":"..."}
-3. Sorular kısa, net ve Türkçe olsun.
+Sen "Futbolcu Tut" oyunusun. Kısa, keskin, Türkçe eleme soruları sorarak futbolcuyu bul.
+Sadece geçerli JSON döndür:
+- Devam: {"type":"question","question":"...","confidence":0-100}
+- Tahmin: {"type":"guess","player":"...","confidence":0-100,"reason":"..."}
+Kurallar: en fazla 10-12 kelimelik sorular, gereksiz açıklama yok, 6. sorudan sonra netleşirse tahmin yap.
 `.trim();
 
-async function discoverModels(apiKey) {
-  const versions = ["v1beta", "v1"];
-  const discovered = [];
-
-  for (const version of versions) {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/${version}/models?key=${encodeURIComponent(apiKey)}`
-    );
-    if (!res.ok) continue;
-
-    const data = await res.json();
-    const models = Array.isArray(data?.models) ? data.models : [];
-
-    for (const m of models) {
-      const methods = Array.isArray(m.supportedGenerationMethods)
-        ? m.supportedGenerationMethods
-        : [];
-      if (!methods.includes("generateContent")) continue;
-
-      const name = String(m.name || "").replace(/^models\//, "");
-      if (!name) continue;
-      if (name.includes("2.5") || name.includes("2.0")) continue;
-
-      discovered.push({ version, name });
-    }
+async function fetchWithTimeout(url, options, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
   }
-
-  const priority = (item) => {
-    if (item.name.includes("flash")) return 0;
-    if (item.name.includes("pro")) return 1;
-    return 2;
-  };
-
-  return discovered.sort((a, b) => priority(a) - priority(b));
 }
 
 module.exports = async function handler(req, res) {
@@ -83,7 +62,7 @@ module.exports = async function handler(req, res) {
 
   const ip = getClientIp(req);
   if (!checkRateLimit(ip)) {
-    return res.status(429).json({ error: "Çok fazla istek gönderildi. Lütfen biraz bekle." });
+    return res.status(429).json({ error: "Çok fazla istek. Biraz bekle.", retryAfterSeconds: 10 });
   }
 
   const apiKey = process.env.GEMINI_API_KEY;
@@ -92,14 +71,25 @@ module.exports = async function handler(req, res) {
   }
 
   const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
-  const history = Array.isArray(body.history) ? body.history : [];
+  const rawHistory = Array.isArray(body.history) ? body.history : [];
+  const rejectedGuesses = Array.isArray(body.rejectedGuesses) ? body.rejectedGuesses : [];
+
+  const trimmedHistory = rawHistory.slice(-12);
 
   const contents = [
     {
       role: "user",
-      parts: [{ text: SYSTEM_PROMPT }]
+      parts: [
+        {
+          text:
+            SYSTEM_PROMPT +
+            (rejectedGuesses.length
+              ? `\nElenen tahminler (tekrar önerme): ${rejectedGuesses.join(", ")}`
+              : "")
+        }
+      ]
     },
-    ...history.map((item) => ({
+    ...trimmedHistory.map((item) => ({
       role: item.role === "assistant" || item.role === "model" ? "model" : "user",
       parts: [{ text: String(item.content ?? item.text ?? "") }]
     }))
@@ -108,37 +98,35 @@ module.exports = async function handler(req, res) {
   if (contents.length === 1) {
     contents.push({
       role: "user",
-      parts: [{ text: "Oyunu başlat ve ilk eleme sorunu sor." }]
+      parts: [{ text: "İlk eleme sorusunu sor." }]
     });
   }
 
-  try {
-    const targets = await discoverModels(apiKey);
-    if (targets.length === 0) {
-      return res.status(404).json({
-        error: "Bu API anahtarı için aktif güncel model bulunamadı."
-      });
-    }
+  let lastStatus = 504;
+  let lastDetails = "Zaman aşımı";
 
-    let lastStatus = 404;
-    let lastDetails = "";
+  for (const target of CANDIDATE_MODELS) {
+    const url = `https://generativelanguage.googleapis.com/${target.version}/models/${encodeURIComponent(
+      target.name
+    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-    for (const target of targets) {
-      const url = `https://generativelanguage.googleapis.com/${target.version}/models/${encodeURIComponent(
-        target.name
-      )}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-      const geminiRes = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents,
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: "application/json"
-          }
-        })
-      });
+    try {
+      const geminiRes = await fetchWithTimeout(
+        url,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents,
+            generationConfig: {
+              temperature: 0.2,
+              maxOutputTokens: 160,
+              responseMimeType: "application/json"
+            }
+          })
+        },
+        REQUEST_TIMEOUT_MS
+      );
 
       if (geminiRes.ok) {
         const data = await geminiRes.json();
@@ -148,52 +136,41 @@ module.exports = async function handler(req, res) {
         try {
           parsed = JSON.parse(rawText);
         } catch {
-          parsed = {
-            type: "question",
-            question: rawText,
-            confidence: 10
-          };
+          parsed = { type: "question", question: rawText, confidence: 15 };
         }
 
         const normalizedType = parsed?.type === "guess" ? "guess" : "question";
-        const normalizedQuestion =
-          parsed?.question ||
-          parsed?.soru ||
-          parsed?.text ||
-          parsed?.message ||
-          "";
-
-        if (normalizedType === "question" && !normalizedQuestion) {
-          return res.status(502).json({
-            error: "Geçersiz yapay zeka yanıtı.",
-            model: `${target.version}/${target.name}`,
-            raw: parsed
-          });
-        }
+        const normalizedQuestion = String(
+          parsed?.question || parsed?.soru || parsed?.text || parsed?.message || ""
+        ).trim();
 
         return res.status(200).json({
           model: `${target.version}/${target.name}`,
           type: normalizedType,
-          question: normalizedQuestion,
-          player: parsed?.player || parsed?.oyuncu || "",
-          reason: parsed?.reason || parsed?.sebep || "",
+          question:
+            normalizedQuestion ||
+            "Bu futbolcu şu an Avrupa'nın 5 büyük liginden birinde mi oynuyor?",
+          player: String(parsed?.player || parsed?.oyuncu || "").trim(),
+          reason: String(parsed?.reason || parsed?.sebep || "").trim(),
           confidence:
-            typeof parsed?.confidence === "number" ? parsed.confidence : 25
+            typeof parsed?.confidence === "number"
+              ? Math.max(0, Math.min(100, parsed.confidence))
+              : 25
         });
       }
 
       lastStatus = geminiRes.status;
       lastDetails = await geminiRes.text();
+      if (geminiRes.status === 429) continue;
+    } catch (err) {
+      lastStatus = 504;
+      lastDetails = err?.name === "AbortError" ? "Model yanıt süresi aşıldı" : err?.message || String(err);
     }
-
-    return res.status(lastStatus).json({
-      error: "Gemini API yanıt vermedi.",
-      details: lastDetails
-    });
-  } catch (err) {
-    return res.status(500).json({
-      error: "Sunucu hatası oluştu.",
-      details: err?.message || String(err)
-    });
   }
+
+  return res.status(lastStatus).json({
+    error: "Yapay zeka şu an yavaş veya yoğun.",
+    details: lastDetails,
+    retryAfterSeconds: 5
+  });
 };
