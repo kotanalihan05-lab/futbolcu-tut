@@ -40,6 +40,43 @@ Kurallar:
 3. Sorular kısa, net ve Türkçe olsun.
 `.trim();
 
+async function discoverModels(apiKey) {
+  const versions = ["v1beta", "v1"];
+  const discovered = [];
+
+  for (const version of versions) {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/${version}/models?key=${encodeURIComponent(apiKey)}`
+    );
+    if (!res.ok) continue;
+
+    const data = await res.json();
+    const models = Array.isArray(data?.models) ? data.models : [];
+
+    for (const m of models) {
+      const methods = Array.isArray(m.supportedGenerationMethods)
+        ? m.supportedGenerationMethods
+        : [];
+      if (!methods.includes("generateContent")) continue;
+
+      const name = String(m.name || "").replace(/^models\//, "");
+      if (name) {
+        discovered.push({ version, name });
+      }
+    }
+  }
+
+  const priority = (item) => {
+    if (item.name.includes("2.5-flash")) return 0;
+    if (item.name.includes("flash-lite")) return 1;
+    if (item.name.includes("flash")) return 2;
+    if (item.name.includes("pro")) return 3;
+    return 4;
+  };
+
+  return discovered.sort((a, b) => priority(a) - priority(b));
+}
+
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Method Not Allowed" });
@@ -76,19 +113,25 @@ module.exports = async function handler(req, res) {
     });
   }
 
-  const modelsToTry = [
-    process.env.GEMINI_MODEL,
-    "gemini-2.5-flash",
-    "gemini-2.0-flash"
-  ].filter(Boolean);
-
   try {
-    let lastErrorText = "";
-    let lastStatus = 502;
+    const candidates = await discoverModels(apiKey);
+    const manualModel = process.env.GEMINI_MODEL
+      ? [{ version: "v1beta", name: process.env.GEMINI_MODEL.replace(/^models\//, "") }]
+      : [];
 
-    for (const model of [...new Set(modelsToTry)]) {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        model
+    const targets = [...manualModel, ...candidates];
+    if (targets.length === 0) {
+      return res.status(404).json({
+        error: "Bu API anahtarı için generateContent destekleyen model listelenemedi."
+      });
+    }
+
+    let lastStatus = 404;
+    let lastDetails = "";
+
+    for (const target of targets.slice(0, 6)) {
+      const url = `https://generativelanguage.googleapis.com/${target.version}/models/${encodeURIComponent(
+        target.name
       )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
       const geminiRes = await fetch(url, {
@@ -105,8 +148,7 @@ module.exports = async function handler(req, res) {
 
       if (geminiRes.ok) {
         const data = await geminiRes.json();
-        const rawText =
-          data?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
 
         let parsed;
         try {
@@ -119,16 +161,19 @@ module.exports = async function handler(req, res) {
           };
         }
 
-        return res.status(200).json({ model, ...parsed });
+        return res.status(200).json({
+          model: `${target.version}/${target.name}`,
+          ...parsed
+        });
       }
 
       lastStatus = geminiRes.status;
-      lastErrorText = await geminiRes.text();
+      lastDetails = await geminiRes.text();
     }
 
     return res.status(lastStatus).json({
       error: "Gemini API yanıt vermedi.",
-      details: lastErrorText
+      details: lastDetails
     });
   } catch (err) {
     return res.status(500).json({
