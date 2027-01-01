@@ -51,7 +51,7 @@ async function discoverModels(apiKey) {
     if (!res.ok) continue;
 
     const data = await res.json();
-    const models = Array.isArray(data?.models) ? data?.models : [];
+    const models = Array.isArray(data?.models) ? data.models : [];
 
     for (const m of models) {
       const methods = Array.isArray(m.supportedGenerationMethods)
@@ -61,8 +61,6 @@ async function discoverModels(apiKey) {
 
       const name = String(m.name || "").replace(/^models\//, "");
       if (!name) continue;
-
-      // Eski / yeni hesaplara kapalı 2.5 ve 2.0 varyantlarını ele
       if (name.includes("2.5") || name.includes("2.0")) continue;
 
       discovered.push({ version, name });
@@ -157,9 +155,30 @@ module.exports = async function handler(req, res) {
           };
         }
 
+        const normalizedType = parsed?.type === "guess" ? "guess" : "question";
+        const normalizedQuestion =
+          parsed?.question ||
+          parsed?.soru ||
+          parsed?.text ||
+          parsed?.message ||
+          "";
+
+        if (normalizedType === "question" && !normalizedQuestion) {
+          return res.status(502).json({
+            error: "Geçersiz yapay zeka yanıtı.",
+            model: `${target.version}/${target.name}`,
+            raw: parsed
+          });
+        }
+
         return res.status(200).json({
           model: `${target.version}/${target.name}`,
-          ...parsed
+          type: normalizedType,
+          question: normalizedQuestion,
+          player: parsed?.player || parsed?.oyuncu || "",
+          reason: parsed?.reason || parsed?.sebep || "",
+          confidence:
+            typeof parsed?.confidence === "number" ? parsed.confidence : 25
         });
       }
 
