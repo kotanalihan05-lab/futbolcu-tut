@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Futbolcu Tut | Yapay Zeka Futbolcu Bulucu</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background: radial-gradient(circle at top, #064e3b 0%, #022c22 45%, #020617 100%);
+      min-height: 100vh;
+    }
+    .glass {
+      background: rgba(15, 23, 42, 0.72);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(16, 185, 129, 0.22);
+    }
+    @keyframes pulse-ring {
+      0% { transform: scale(0.8); opacity: 0.8; }
+      100% { transform: scale(1.6); opacity: 0; }
+    }
+    .radar-ring {
+      animation: pulse-ring 1.6s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+    }
+  </style>
+</head>
+<body class="text-slate-100 flex flex-col items-center justify-center p-4 gap-4">
+
+  <div class="w-full max-w-2xl glass rounded-3xl shadow-2xl p-6 sm:p-8 relative overflow-hidden">
+    <div class="flex items-center justify-between border-b border-emerald-500/20 pb-4 mb-6">
+      <div>
+        <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-emerald-400">⚽ Futbolcu Tut</h1>
+        <p class="text-xs sm:text-sm text-slate-400 mt-0.5">Aklından dünya genelinde herhangi bir futbolcu tut, bulayım.</p>
+      </div>
+      <div class="text-right">
+        <span id="stageBadge" class="inline-block px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+          Hazır
+        </span>
+      </div>
+    </div>
+
+    <div id="startScreen" class="text-center py-8 space-y-6">
+      <div class="w-20 h-20 mx-auto rounded-full bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-4xl">
+        🕵️
+      </div>
+      <div class="space-y-2 max-w-md mx-auto">
+        <h2 class="text-xl font-bold text-white">Aklından Bir Futbolcu Tut</h2>
+        <p class="text-xs font-semibold tracking-wide text-emerald-300/90">
+          Bu uygulama Alihan Kotan tarafından yazılmıştır.
+        </p>
+        <p class="text-sm text-slate-300">
+          Süper Lig, Avrupa ligleri, Güney Amerika veya eski efsaneler fark etmez. Soruları dürüstçe cevapla, en net şekilde bulayım.
+        </p>
+      </div>
+      <button onclick="startGame()" class="px-8 py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-base transition shadow-lg shadow-emerald-500/25 cursor-pointer">
+        Oyunu Başlat
+      </button>
+    </div>
+
+    <div id="gameScreen" class="hidden space-y-6">
+      <div class="flex items-center justify-between text-xs text-slate-300">
+        <span id="questionCounter" class="font-semibold text-emerald-300">Soru 1</span>
+        <span id="confidenceText">Kesinlik: %0</span>
+      </div>
+      <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+        <div id="confidenceBar" class="h-full bg-gradient-to-r from-emerald-500 to-teal-300 transition-all duration-500" style="width: 5%"></div>
+      </div>
+
+      <div id="loadingBox" class="hidden py-12 flex flex-col items-center justify-center space-y-4">
+        <div class="relative w-14 h-14 flex items-center justify-center">
+          <div class="absolute inset-0 rounded-full border-2 border-emerald-400 radar-ring"></div>
+          <div class="w-4 h-4 rounded-full bg-emerald-400"></div>
+        </div>
+        <p class="text-sm text-emerald-300 font-medium">Analiz ediliyor...</p>
+      </div>
+
+      <div id="questionBox" class="space-y-6">
+        <div class="bg-slate-900/70 border border-slate-700/60 rounded-2xl p-6 text-center min-h-[110px] flex items-center justify-center">
+          <p id="questionText" class="text-lg sm:text-xl font-bold text-white leading-snug"></p>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button onclick="answer('Evet')" class="py-3.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-bold transition cursor-pointer">✅ Evet</button>
+          <button onclick="answer('Hayır')" class="py-3.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 font-bold transition cursor-pointer">❌ Hayır</button>
+          <button onclick="answer('Muhtemelen Evet')" class="py-3.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-emerald-500/30 font-semibold text-sm transition cursor-pointer">👍 Muhtemelen Evet</button>
+          <button onclick="answer('Muhtemelen Hayır')" class="py-3.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-rose-500/30 font-semibold text-sm transition cursor-pointer">👎 Muhtemelen Hayır</button>
+        </div>
+        <button onclick="answer('Bilmiyorum / Emin Değilim')" class="w-full py-2.5 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-slate-300 text-sm font-medium border border-slate-700 transition cursor-pointer">
+          🤷 Bilmiyorum / Emin Değilim
+        </button>
+      </div>
+
+      <div id="guessBox" class="hidden space-y-5 text-center">
+        <div class="bg-emerald-950/60 border border-emerald-400/40 rounded-2xl p-6 space-y-2">
+          <p class="text-xs uppercase tracking-widest text-emerald-400 font-bold">Buldum!</p>
+          <h3 id="guessName" class="text-3xl font-extrabold text-white"></h3>
+          <p id="guessMeta" class="text-sm text-slate-300"></p>
+        </div>
+        <div class="flex flex-col sm:flex-row gap-3 justify-center">
+          <button onclick="confirmGuess(true)" class="flex-1 py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold transition cursor-pointer">🎯 Doğru Bildin!</button>
+          <button onclick="showWrongInput()" class="flex-1 py-3.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold transition cursor-pointer">Yanlış, Devam Et</button>
+        </div>
+      </div>
+
+      <div id="wrongHintBox" class="hidden space-y-3 bg-slate-900/80 border border-slate-700 rounded-2xl p-4">
+        <p class="text-xs text-slate-300">İstersen küçük bir ipucu yaz (boş bırakıp devam edebilirsin):</p>
+        <input id="hintInput" type="text" placeholder="Örn: Şu an Türkiye'de oynuyor, sol ayaklı..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm focus:outline-none focus:border-emerald-400" />
+        <button onclick="continueAfterWrong()" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-bold text-sm transition cursor-pointer">Aramaya Devam Et</button>
+      </div>
+
+      <div id="winBox" class="hidden text-center py-6 space-y-4">
+        <div class="text-5xl">🏆</div>
+        <h3 id="winTitle" class="text-2xl font-extrabold text-emerald-400"></h3>
+        <p id="winStats" class="text-sm text-slate-300"></p>
+        <button onclick="startGame()" class="px-6 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold transition cursor-pointer">
+          Yeni Oyun
+        </button>
+      </div>
+
+      <div class="flex items-center justify-between pt-4 border-t border-slate-800 text-xs">
+        <button onclick="undoLast()" id="undoBtn" class="text-slate-400 hover:text-white disabled:opacity-30 cursor-pointer" disabled>↩ Geri Al</button>
+        <button onclick="startGame()" class="text-slate-400 hover:text-emerald-400 cursor-pointer">🔄 Yeniden Başlat</button>
+      </div>
+    </div>
+
+    <div id="errorBox" class="hidden mt-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs text-center"></div>
+  </div>
+
+  <footer class="text-[11px] text-slate-400/90 text-center">
+    Bu uygulama Alihan Kotan tarafından yazılmıştır.
+  </footer>
+
+  <script>
+    let history = [];
+    let rejectedGuesses = [];
+    let currentQuestion = "";
+    let currentGuess = null;
+    let extraHints = [];
+    let rateTimer = null;
+
+    const SYSTEM_PROMPT = `Sen dünyanın en isabetli futbolcu bulma (Akinator) uzmanısın.
+Görevin: Kullanıcının aklında tuttuğu GERÇEK bir futbolcuyu (aktif veya emekli, herhangi bir lig) en az hata ile nokta atışı bulmak.
+
+KESİN KURALLAR:
+1. ASLA daha önce sorulmuş bir soruyu veya aynı bilgiyi soran benzer bir soruyu tekrarlama.
+2. ASLA önceki cevaplarla çelişen bir tahmin yapma.
+3. Aşamalı eleme sırası izle:
+   - 1. Aşama: Kariyer durumu (Aktif mi / Emekli mi?) ve yaş/jenerasyon
+   - 2. Aşama: Kıta ve uyruk (Avrupa, Güney Amerika, Türkiye vb.)
+   - 3. Aşama: Ana mevki (Kaleci, Defans, Orta Saha, Forvet/Kanat)
+   - 4. Aşama: Oynadığı büyük ligler / Süper Lig / Milli takım durumu
+   - 5. Aşama: Spesifik kulüpler, kupalar ve ayırt edici özellikler
+4. En az 6 soru sorulmadan ve confidence değeri 95'in üstüne çıkıp aday sayısı 1'e inmeden action="guess" YAPMA.
+5. Her zaman SADECE aşağıdaki JSON formatında cevap ver:
+{
+  "action": "question" | "guess",
+  "stage": "1. Aşama: Kariyer Durumu" | "2. Aşama: Kıta ve Uyruk" | "3. Aşama: Mevki" | "4. Aşama: Lig & Milli Takım" | "5. Aşama: Kesin Doğrulama",
+  "confidence": 0-100 arası tam sayı,
+  "candidate_count_estimate": tahmini kalan aday sayısı,
+  "reasoning_check": "Önceki cevaplarla çelişmediğine dair kısa kontrol notu",
+  "question": "Türkçe net Evet/Hayır sorusu (action=question ise)",
+  "guess_name": "Futbolcunun tam adı (action=guess ise)",
+  "guess_meta": "Uyruğu, mevkisi ve bilinen en önemli kulüpleri (action=guess ise)"
+}`;
+
+    function el(id) { return document.getElementById(id); }
+
+    function clearRateTimer() {
+      if (rateTimer) {
+        clearInterval(rateTimer);
+        rateTimer = null;
+      }
+    }
+
+    function setLoading(isLoading) {
+      el('loadingBox').classList.toggle('hidden', !isLoading);
+      el('questionBox').classList.toggle('hidden', isLoading || currentGuess !== null);
+      el('guessBox').classList.toggle('hidden', isLoading || currentGuess === null);
+    }
+
+    function showError(msg) {
+      el('errorBox').textContent = msg;
+      el('errorBox').classList.remove('hidden');
+    }
+
+    function startCooldown(baseMessage, seconds) {
+      clearRateTimer();
+      let left = Math.max(1, Number(seconds) || 10);
+      showError(`${baseMessage} (${left} sn sonra tekrar deneyebilirsin)`);
+      rateTimer = setInterval(() => {
+        left -= 1;
+        if (left <= 0) {
+          clearRateTimer();
+          el('errorBox').classList.add('hidden');
+        } else {
+          showError(`${baseMessage} (${left} sn sonra tekrar deneyebilirsin)`);
+        }
+      }, 1000);
+    }
+
+    function startGame() {
+      clearRateTimer();
+      history = [];
+      rejectedGuesses = [];
+      extraHints = [];
+      currentQuestion = "";
+      currentGuess = null;
+      el('errorBox').classList.add('hidden');
+      el('startScreen').classList.add('hidden');
+      el('winBox').classList.add('hidden');
+      el('wrongHintBox').classList.add('hidden');
+      el('gameScreen').classList.remove('hidden');
+      el('undoBtn').disabled = true;
+      fetchNextStep();
+    }
+
+    async function fetchNextStep() {
+      clearRateTimer();
+      el('errorBox').classList.add('hidden');
+      setLoading(true);
+      try {
+        const userContext = JSON.stringify({
+          soru_sayisi: history.length,
+          soru_ve_cevaplar: history,
+          yanlis_cikan_tahminler: rejectedGuesses,
+          kullanici_ipuclari: extraHints
+        }, null, 2);
+
+        const res = await fetch('/api/ask', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+            contents: [{ role: 'user', parts: [{ text: `Mevcut oyun durumu:\n${userContext}\nBir sonraki adımı belirle.` }] }],
+            generationConfig: {
+              temperature: 0.1,
+              topP: 0.8,
+              responseMimeType: "application/json"
+            }
+          })
+        });
+
+        if (res.status === 429) {
+          const errData = await res.json().catch(() => ({}));
+          const retry = Number(errData.retryAfterSeconds || res.headers.get('Retry-After') || 15);
+          startCooldown(errData.error || 'İstek sınırına ulaşıldı.', retry);
+          return;
+        }
+
+        if (!res.ok) throw new Error('API yanıt vermedi (' + res.status + ')');
+        const data = await res.json();
+        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawText) throw new Error('Geçersiz yapay zeka yanıtı.');
+
+        const parsed = JSON.parse(rawText);
+
+        el('stageBadge').textContent = parsed.stage || 'Analiz';
+        const conf = Math.min(100, Math.max(0, parsed.confidence || 0));
+        el('confidenceText').textContent = `Kesinlik: %${conf}`;
+        el('confidenceBar').style.width = `${Math.max(5, conf)}%`;
+
+        if (parsed.action === 'guess' && history.length >= 6 && !rejectedGuesses.includes(parsed.guess_name)) {
+          currentGuess = parsed;
+          el('guessName').textContent = parsed.guess_name;
+          el('guessMeta').textContent = parsed.guess_meta || '';
+        } else {
+          currentGuess = null;
+          currentQuestion = parsed.question || 'Bu futbolcu şu an Avrupa\'da mı oynuyor?';
+          el('questionCounter').textContent = `Soru ${history.length + 1}`;
+          el('questionText').textContent = currentQuestion;
+        }
+        el('undoBtn').disabled = history.length === 0;
+      } catch (err) {
+        showError('Hata: ' + err.message);
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    function answer(ans) {
+      history.push({ soru: currentQuestion, cevap: ans });
+      fetchNextStep();
+    }
+
+    function undoLast() {
+      if (history.length === 0) return;
+      history.pop();
+      currentGuess = null;
+      el('wrongHintBox').classList.add('hidden');
+      fetchNextStep();
+    }
+
+    function confirmGuess(isCorrect) {
+      if (isCorrect) {
+        el('guessBox').classList.add('hidden');
+        el('winBox').classList.remove('hidden');
+        el('winTitle').textContent = `${currentGuess.guess_name} bulundu!`;
+        el('winStats').textContent = `Toplam ${history.length} soruda nokta atışı tespit edildi.`;
+      }
+    }
+
+    function showWrongInput() {
+      el('guessBox').classList.add('hidden');
+      el('wrongHintBox').classList.remove('hidden');
+      el('hintInput').value = '';
+    }
+
+    function continueAfterWrong() {
+      if (currentGuess && currentGuess.guess_name) {
+        rejectedGuesses.push(currentGuess.guess_name);
+      }
+      const hint = el('hintInput').value.trim();
+      if (hint) extraHints.push(hint);
+      currentGuess = null;
+      el('wrongHintBox').classList.add('hidden');
+      fetchNextStep();
+    }
+  </script>
+</body>
+</html>
