@@ -4,7 +4,7 @@ const WINDOW_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_PER_MINUTE = 30;
 const MAX_PER_DAY = 300;
-const REQUEST_TIMEOUT_MS = 7500;
+const REQUEST_TIMEOUT_MS = 14000;
 
 const CANDIDATE_MODELS = [
   { version: "v1beta", name: "gemini-flash-lite-latest" },
