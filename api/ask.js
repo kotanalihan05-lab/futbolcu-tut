@@ -51,7 +51,7 @@ async function discoverModels(apiKey) {
     if (!res.ok) continue;
 
     const data = await res.json();
-    const models = Array.isArray(data?.models) ? data.models : [];
+    const models = Array.isArray(data?.models) ? data?.models : [];
 
     for (const m of models) {
       const methods = Array.isArray(m.supportedGenerationMethods)
@@ -60,18 +60,19 @@ async function discoverModels(apiKey) {
       if (!methods.includes("generateContent")) continue;
 
       const name = String(m.name || "").replace(/^models\//, "");
-      if (name) {
-        discovered.push({ version, name });
-      }
+      if (!name) continue;
+
+      // Eski / yeni hesaplara kapalı 2.5 ve 2.0 varyantlarını ele
+      if (name.includes("2.5") || name.includes("2.0")) continue;
+
+      discovered.push({ version, name });
     }
   }
 
   const priority = (item) => {
-    if (item.name.includes("2.5-flash")) return 0;
-    if (item.name.includes("flash-lite")) return 1;
-    if (item.name.includes("flash")) return 2;
-    if (item.name.includes("pro")) return 3;
-    return 4;
+    if (item.name.includes("flash")) return 0;
+    if (item.name.includes("pro")) return 1;
+    return 2;
   };
 
   return discovered.sort((a, b) => priority(a) - priority(b));
@@ -114,22 +115,17 @@ module.exports = async function handler(req, res) {
   }
 
   try {
-    const candidates = await discoverModels(apiKey);
-    const manualModel = process.env.GEMINI_MODEL
-      ? [{ version: "v1beta", name: process.env.GEMINI_MODEL.replace(/^models\//, "") }]
-      : [];
-
-    const targets = [...manualModel, ...candidates];
+    const targets = await discoverModels(apiKey);
     if (targets.length === 0) {
       return res.status(404).json({
-        error: "Bu API anahtarı için generateContent destekleyen model listelenemedi."
+        error: "Bu API anahtarı için aktif güncel model bulunamadı."
       });
     }
 
     let lastStatus = 404;
     let lastDetails = "";
 
-    for (const target of targets.slice(0, 6)) {
+    for (const target of targets) {
       const url = `https://generativelanguage.googleapis.com/${target.version}/models/${encodeURIComponent(
         target.name
       )}:generateContent?key=${encodeURIComponent(apiKey)}`;
